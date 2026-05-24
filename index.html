@@ -1,0 +1,167 @@
+ <!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>10v10 Moving Sniper Game</title>
+<style>
+body { margin:0; background:#000; overflow:hidden; }
+canvas { display:block; }
+#ui {
+  position:fixed;
+  top:10px;
+  left:10px;
+  color:white;
+  font-family:Arial;
+}
+</style>
+</head>
+<body>
+
+<div id="ui">
+❤️ Health: <span id="health">100</span><br>
+🔴 Red: <span id="redCount">10</span>
+🔵 Blue: <span id="blueCount">10</span>
+</div>
+
+<canvas id="c"></canvas>
+
+<script>
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+canvas.width = innerWidth;
+canvas.height = innerHeight;
+
+const keys = {};
+const mouse = {x:canvas.width/2, y:canvas.height/2};
+let bullets = [];
+let walls = [];
+
+// ----- PLAYER -----
+const player = {x:200, y:canvas.height/2, health:100, team:"red", speed:3, isPlayer:true};
+
+// ----- TEAMS -----
+const redTeam = [player];
+const blueTeam = [];
+
+// ----- RED AI -----
+for(let i=0;i<9;i++) redTeam.push(createAI("red", 150));
+
+// ----- BLUE AI -----
+for(let i=0;i<10;i++) blueTeam.push(createAI("blue", canvas.width-150));
+
+function createAI(team,xPos){
+  return {x:xPos, y:100+Math.random()*(canvas.height-200), health:100, team:team, speed:2, cooldown:Math.floor(Math.random()*60)};
+}
+
+// ----- WALLS -----
+walls.push({x:canvas.width/2-120, y:200, w:240, h:20});
+walls.push({x:canvas.width/2+80, y:350, w:20, h:200});
+
+// ----- INPUT -----
+window.addEventListener("keydown", e => keys[e.key.toLowerCase()] = true);
+window.addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+canvas.addEventListener("mousemove", e => { mouse.x=e.clientX; mouse.y=e.clientY; });
+canvas.addEventListener("click", () => shoot(player, mouse.x, mouse.y));
+
+// ----- MOVEMENT -----
+function moveEntity(ent, dx, dy){
+  const nx = ent.x + dx;
+  const ny = ent.y + dy;
+
+  for(const w of walls){
+    if(nx>w.x-10 && nx<w.x+w.w+10 && ny>w.y-10 && ny<w.y+w.h+10) return;
+  }
+
+  ent.x = Math.max(10, Math.min(canvas.width-10, nx));
+  ent.y = Math.max(30, Math.min(canvas.height-30, ny));
+}
+
+// ----- SHOOT -----
+function shoot(shooter, tx, ty){
+  const angle = Math.atan2(ty - shooter.y, tx - shooter.x);
+  bullets.push({x:shooter.x, y:shooter.y, dx:Math.cos(angle)*8, dy:Math.sin(angle)*8, team:shooter.team, damage:15});
+}
+
+// ----- AI LOGIC -----
+function aiUpdate(ai, enemies){
+  if(enemies.length === 0) return;
+
+  // Move toward nearest enemy
+  let target = enemies.reduce((a,b) => Math.hypot(a.x-ai.x, a.y-ai.y) < Math.hypot(b.x-ai.x, b.y-ai.y)? a:b);
+  const angle = Math.atan2(target.y-ai.y, target.x-ai.x);
+  moveEntity(ai, Math.cos(angle)*ai.speed, Math.sin(angle)*ai.speed);
+
+  // Shoot at target
+  if(--ai.cooldown <= 0){
+    shoot(ai, target.x, target.y);
+    ai.cooldown = 50 + Math.floor(Math.random()*40);
+  }
+}
+
+// ----- DRAW PERSON -----
+function drawPerson(p, color, aimX, aimY){
+  const a = Math.atan2(aimY - p.y, aimX - p.x);
+  ctx.strokeStyle=color; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.arc(p.x, p.y-12, 6, 0, Math.PI*2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(p.x, p.y-6); ctx.lineTo(p.x, p.y+14); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x+Math.cos(a)*15, p.y+Math.sin(a)*15); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(p.x, p.y+14); ctx.lineTo(p.x-6, p.y+26); ctx.moveTo(p.x, p.y+14); ctx.lineTo(p.x+6, p.y+26); ctx.stroke();
+}
+
+// ----- UPDATE -----
+function update(){
+  // PLAYER MOVEMENT
+  let dx=0, dy=0;
+  if(keys["w"]||keys["arrowup"]) dy-=player.speed;
+  if(keys["s"]||keys["arrowdown"]) dy+=player.speed;
+  if(keys["a"]||keys["arrowleft"]) dx-=player.speed;
+  if(keys["d"]||keys["arrowright"]) dx+=player.speed;
+  moveEntity(player, dx, dy);
+
+  // AI movement & shooting
+  redTeam.forEach(p => { if(!p.isPlayer) aiUpdate(p, blueTeam); });
+  blueTeam.forEach(p => aiUpdate(p, redTeam));
+
+  // BULLETS
+  bullets.forEach(b => {
+    b.x += b.dx; b.y += b.dy;
+
+    walls.forEach(w => { if(b.x>w.x && b.x<w.x+w.w && b.y>w.y && b.y<w.y+w.h) b.dead=true; });
+
+    [...redTeam,...blueTeam].forEach(p=>{
+      if(p.team !== b.team && Math.hypot(b.x-p.x, b.y-p.y)<12){ p.health-=b.damage; b.dead=true; }
+    });
+  });
+  bullets = bullets.filter(b => !b.dead);
+
+  cleanTeam(redTeam);
+  cleanTeam(blueTeam);
+
+  document.getElementById("health").textContent = Math.max(0, player.health);
+  document.getElementById("redCount").textContent = redTeam.length;
+  document.getElementById("blueCount").textContent = blueTeam.length;
+
+  if(player.health <= 0) endGame("You lost!");
+  if(blueTeam.length === 0) endGame("Red Team Wins!");
+}
+
+function cleanTeam(team){ for(let i=team.length-1;i>=0;i--) if(team[i].health<=0) team.splice(i,1); }
+function endGame(msg){ alert(msg); location.reload(); }
+
+// ----- DRAW -----
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="#555"; walls.forEach(w=>ctx.fillRect(w.x,w.y,w.w,w.h));
+  redTeam.forEach(p=>drawPerson(p,"white", mouse.x, mouse.y));
+  blueTeam.forEach(p=>drawPerson(p,"red", player.x, player.y));
+  ctx.fillStyle="yellow"; bullets.forEach(b=>ctx.fillRect(b.x,b.y,2,2));
+}
+
+// ----- LOOP -----
+function loop(){ update(); draw(); requestAnimationFrame(loop); }
+loop();
+
+</script>
+
+</body>
+</html>
